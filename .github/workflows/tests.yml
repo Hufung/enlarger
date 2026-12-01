@@ -1,0 +1,53 @@
+name: tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: pixel maths (node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax gate (ES modules)
+        run: |
+          node --input-type=module --check < js/core.js
+          node --input-type=module --check < js/app.js
+          node --check sw.js
+      - name: Unit tests
+        run: node tests/core.test.mjs
+      - name: Quality gate (PSNR vs ground truth, edge-gain ordering, halos)
+        run: node tests/lock.mjs
+
+  browser:
+    name: real-browser end-to-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chrome
+        uses: browser-actions/setup-chrome@v1
+        id: chrome
+      - name: Serve and smoke
+        run: |
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory . &
+          SERVER=$!
+          "${{ steps.chrome.outputs.chrome-path }}" --headless=new --no-sandbox --disable-gpu \
+            --disable-dev-shm-usage --remote-debugging-port=9222 \
+            --user-data-dir=/tmp/chr --window-size=1280,1000 about:blank &
+          CHROME=$!
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:9222/json/version >/dev/null && break; sleep 1; done
+          node tests/e2e.mjs http://127.0.0.1:8123 9222
+          node tests/offline.mjs http://127.0.0.1:8123 9222
+          kill $SERVER $CHROME

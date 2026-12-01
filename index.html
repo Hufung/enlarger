@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Enlarger — make a photo bigger and cleaner, in your browser</title>
+<meta name="description" content="Enlarger upscales a photo 2× or 4× with a proper resampling kernel and an adaptive unsharp pass, then measures the result so you can see what actually improved. Nothing leaves your device.">
+<meta name="theme-color" content="#12141a">
+<meta property="og:title" content="Enlarger">
+<meta property="og:description" content="Bigger, cleaner images — resampled and measured entirely in your browser. No upload, no account.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://hufung.github.io/enlarger/assets/icon-512.png">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css?v=6">
+</head>
+<body>
+<div class="shell">
+
+  <header class="masthead">
+    <h1 class="wordmark">En<em>larg</em>er</h1>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="https://github.com/Hufung/enlarger" target="_blank" rel="noopener">Source</a>
+      <a href="https://github.com/Hufung/enlarger/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a>
+    </nav>
+  </header>
+
+  <main class="bench">
+
+    <div class="rail">
+      <p class="lede">Drop a photo in. Get it back <strong>2× or 4× the width</strong>, with the lines and texture put back where a camera or a chat app smeared them.</p>
+
+      <ul class="fieldnotes">
+        <li><b>01</b><span>Pixels are rebuilt with a Lanczos or Catmull–Rom kernel — not bilinear smearing.</span></li>
+        <li><b>02</b><span>An edge-aware unsharp pass returns contrast to hair, fabric and type without haloing skin.</span></li>
+        <li><b>03</b><span>The readout compares edges before and after, so "cleaner" is a number you can check.</span></li>
+        <li><b>04</b><span>Every byte stays on this device. No upload, no account, no watermark.</span></li>
+      </ul>
+    </div>
+
+    <div class="stagewrap">
+
+      <div class="stage" id="stage" data-state="empty">
+        <div class="drop" id="drop">
+          <div class="marks" aria-hidden="true"></div>
+          <div>Drop an image here, or <u>choose a file</u></div>
+          <div style="font-size:12.5px">JPEG · PNG · WebP · AVIF · up to 40 MB</div>
+          <div style="font-size:11.5px;opacity:.75"><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>V</kbd> to paste a screenshot</div>
+        </div>
+        <canvas id="srcCanvas" hidden></canvas>
+        <canvas id="resultCanvas" hidden></canvas>
+        <div class="splitbar" aria-hidden="true"></div>
+        <div class="splitlabels" aria-hidden="true">
+          <span>Original</span><span id="scaledLabel">Enlarged</span>
+        </div>
+        <div class="loupe" id="loupe" aria-hidden="true"><canvas id="loupeCanvas" width="296" height="296"></canvas></div>
+      </div>
+
+      <div class="controls">
+        <div class="group">
+          <span class="label">size</span>
+          <button class="scale" data-scale="2" aria-pressed="true">2×</button>
+          <button class="scale" data-scale="3" aria-pressed="false">3×</button>
+          <button class="scale" data-scale="4" aria-pressed="false">4×</button>
+        </div>
+        <div class="group">
+          <span class="label">look</span>
+          <button class="mode" data-mode="faithful" aria-pressed="false">Faithful</button>
+          <button class="mode" data-mode="crisp" aria-pressed="true">Crisp</button>
+          <button class="mode" data-mode="clear" aria-pressed="false">Clear</button>
+        </div>
+        <div class="spacer"></div>
+        <button id="splitToggle" disabled aria-pressed="true">A/B</button>
+        <button id="download" class="primary" disabled>Download</button>
+      </div>
+
+      <p class="modehint" id="modeHint">Crisp: text, foliage and fabric come back. The safe default.</p>
+
+      <div class="readout">
+        <div class="cell">
+          <span class="k">SOURCE</span>
+          <span class="v flat" id="rSrc">—</span>
+          <span class="sub" id="rSrcSub">no image yet</span>
+        </div>
+        <div class="cell">
+          <span class="k">RESULT</span>
+          <span class="v" id="rOut">—</span>
+          <span class="sub" id="rOutSub">choose a size</span>
+        </div>
+        <div class="cell">
+          <span class="k">PIXEL GAIN</span>
+          <span class="v" id="rGain">—</span>
+          <span class="sub" id="rGainSub">&nbsp;</span>
+        </div>
+        <div class="cell">
+          <span class="k">EDGE GAIN vs STRETCH</span>
+          <span class="v" id="rEdge">—</span>
+          <span class="sub" id="rEdgeSub">how much crisper than stretched</span>
+        </div>
+        <div class="cell">
+          <span class="k">STRUCTURE KEPT</span>
+          <span class="v" id="rMatch">—</span>
+          <span class="sub" id="rMatchSub">1.00 = same lines, no drift</span>
+        </div>
+        <div class="cell">
+          <span class="k">FILE</span>
+          <span class="v" id="rSize">—</span>
+          <span class="sub" id="rSizeSub">originals are kept untouched</span>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <section class="notes" id="how">
+    <div>
+      <h2>What it fixes</h2>
+      <p>A phone photo cropped for a poster, a screenshot blown up for slides, an old scan you want to print. Enlarging cannot invent detail that was never captured — but it can stop the smearing that a naive stretch adds, and put back the contrast that made the edges readable.</p>
+    </div>
+    <div>
+      <h2>What it will not do</h2>
+      <p>It is not a generative model. It will not turn a blurry face into a different, sharper face. When the source has no detail left, Clear mode can only exaggerate noise — that is why the readout shows the measurement instead of a promise.</p>
+    </div>
+    <div>
+      <h2>Formats &amp; privacy</h2>
+      <p>Export as PNG for screenshots and line art, JPEG or WebP for photos, AVIF where the browser can encode it. Everything runs on your own GPU-less canvas, so a 4× pass on a phone takes seconds, not a queue.</p>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>MIT licensed</span>
+    <span id="footVer">v1</span>
+    <span>Built with plain ES modules — no tracking, no CDN at runtime</span>
+  </footer>
+</div>
+
+<div class="status" id="status" role="status" aria-live="polite">
+  <span id="statusText">Working…</span>
+  <span class="bar" aria-hidden="true"><i id="statusBar"></i></span>
+</div>
+
+<script type="module" src="js/app.js?v=4"></script>
+</body>
+</html>
