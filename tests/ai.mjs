@@ -139,15 +139,15 @@ ok(r4.edge > 1.0, `4x AI result stays sharper than a stretch (${r4.edge.toFixed(
 const caches = await cdp.eval(`(async () => {
   const keys = await caches.keys();
   let modelCached = false;
-  if (keys.includes('enlarger-ai-v1')) {
-    const c = await caches.open('enlarger-ai-v1');
+  if (keys.includes('enlarger-ai-v2')) {
+    const c = await caches.open('enlarger-ai-v2');
     const entries = await c.keys();
     modelCached = entries.length > 0;
   }
   return { keys, modelCached };
 })()`);
 console.log('\ncaches:', JSON.stringify(caches));
-ok(caches.keys.includes('enlarger-ai-v1'), 'AI model cache exists');
+ok(caches.keys.includes('enlarger-ai-v2'), 'AI model cache exists');
 ok(caches.modelCached === true, 'the 4.9 MB model was cached for offline reuse');
 
 /* 5. classic fallback still works after AI (no stuck worker state) */

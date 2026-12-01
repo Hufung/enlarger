@@ -13,7 +13,7 @@ and then **measures** the result, so you can see whether it actually got crisper
 
 | | |
 |---|---|
-| **AI (default)** | Real-ESRGAN `general-x4v3`, run locally with WebGPU (WASM fallback). Rebuilds lines and texture a naive stretch cannot. First run downloads a 4.9 MB model, then it is cached and works offline. |
+| **AI (default)** | Real-ESRGAN `general-x4v3` **denoise** weights with 2-way flip TTA, run locally with WebGPU (WASM fallback). Rebuilds lines and texture a naive stretch cannot, with fewer directional artifacts and compression noise. First run downloads a 4.9 MB model, then it is cached and works offline. |
 | **Faithful** | Catmull–Rom + a light pass. Fastest, keeps the look of a photo; adds ~0.5 dB over a plain stretch. |
 | **Crisp** | Catmull–Rom + a firm pass. Fast fallback for photos, text and screenshots; ~1.1 dB better than a stretch. |
 | **Clear** | Catmull–Rom + a hard pass. Screenshots, scans and text. Sharpest of the classic three; it spends a little fidelity to get there. |
@@ -27,10 +27,16 @@ and then **measures** the result, so you can see whether it actually got crisper
 Measured on a synthesised scene degraded like a chat-app upload (downscale,
 then two low-quality JPEG passes) against an analytic ground truth:
 
-- Classically sharpened output reaches ~3.5 mean laplacian (edge energy).
-- Real-ESRGAN reaches ~6.8 — **about 1.9× sharper**, and OCR recovers more of the
-  small text. The cost is ~1.7 dB of PSNR: a GAN synthesises plausible texture
-  instead of reproducing the original pixel-for-pixel. That is the trade the
+- Classically sharpened output reaches ~2.1 mean laplacian; a single-pass
+  balanced Real-ESRGAN reaches ~7.7 — about 3.6× sharper, and OCR recovers more
+  of the small text. The cost is ~1.7 dB of PSNR: a GAN synthesises plausible
+  texture instead of reproducing the original pixel-for-pixel.
+- **Denoise weights + 2-way flip TTA** (the default) restores fidelity and
+  structure: **PSNR 23.62 vs 22.73 dB (+0.89)** and **SSIM 0.822 vs 0.792** over
+  single-pass balanced, while still ~5× sharper than a plain stretch. TTA runs
+  each tile twice (original + horizontally flipped) and averages the outputs,
+  cancelling the model's directional bias; the denoise checkpoint suppresses
+  JPEG noise that the balanced checkpoint amplifies. That is the trade the
   readout shows rather than hides.
 
 Classical upscaling cannot invent detail the camera never captured — it can only

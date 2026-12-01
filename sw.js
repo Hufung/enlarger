@@ -6,7 +6,7 @@
  *  - only GET, same-origin, http(s) is cached. Blob URLs holding the user's
  *    image are never touched, and nothing is uploaded anywhere.
  */
-const VER = 'enlarger-v5';
+const VER = 'enlarger-v6';
 const SHELL = [
   './',
   'index.html',
@@ -46,8 +46,9 @@ self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     const keys = await caches.keys();
     // Keep the AI model cache across shell updates — re-downloading 4.9 MB on
-    // every deploy would be wasteful and break first-run offline AI.
-    await Promise.all(keys.filter((k) => k !== VER && k !== 'enlarger-ai-v1').map((k) => caches.delete(k)));
+    // every deploy would be wasteful and break first-run offline AI. Drop the
+    // superseded v1 cache (old balanced model) so only the current one remains.
+    await Promise.all(keys.filter((k) => k !== VER && k !== 'enlarger-ai-v2').map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });
