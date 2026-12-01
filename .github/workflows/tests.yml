@@ -22,6 +22,7 @@ jobs:
         run: |
           node --input-type=module --check < js/core.js
           node --input-type=module --check < js/app.js
+          node --input-type=module --check < js/ai-worker.js
           node --check sw.js
       - name: Unit tests
         run: node tests/core.test.mjs
@@ -50,4 +51,5 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:9222/json/version >/dev/null && break; sleep 1; done
           node tests/e2e.mjs http://127.0.0.1:8123 9222
           node tests/offline.mjs http://127.0.0.1:8123 9222
+          node tests/ai.mjs http://127.0.0.1:8123 9222
           kill $SERVER $CHROME

@@ -42,6 +42,7 @@ const ok = (c, m) => { if (!c) fails.push(m); console.log((c ? '  ✓ ' : '  ✗
 // 1. online visit: install the shell and process once
 await send('Page.navigate', { url: BASE + '/index.html' });
 await sleep(2500);
+await evalJs(`document.querySelector('button.mode[data-mode="crisp"]').click()`);
 await evalJs(`(async () => {
   for (let i = 0; i < 60; i++) { if (navigator.serviceWorker.controller) break; await new Promise(r => setTimeout(r, 200)); }
   // synthesised in-page: the offline suite must not need any asset that the
@@ -66,6 +67,7 @@ await send('Network.emulateNetworkConditions', {
 });
 await send('Page.reload', { ignoreCache: false });
 await sleep(3500);
+await evalJs(`document.querySelector('button.mode[data-mode="crisp"]').click()`);
 
 const offline = await evalJs(`(async () => {
   const shell = {

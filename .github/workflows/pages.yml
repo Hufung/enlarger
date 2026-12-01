@@ -23,9 +23,12 @@ jobs:
       - name: Assemble the site (exclude tooling)
         run: |
           mkdir -p _site
-          cp -r index.html style.css sw.js manifest.webmanifest LICENSE assets js _site/
+          cp -r index.html style.css sw.js manifest.webmanifest LICENSE assets js vendor _site/
           # tests/ and .github/ are deliberately NOT published
           test -f _site/js/core.js
+          test -f _site/js/ai-worker.js
+          test -f _site/assets/models/realesr-general-x4v3-balanced.onnx
+          test -f _site/vendor/ort/ort.webgpu.min.mjs
           test -f _site/assets/font/fonts.css
           echo "files: $(find _site -type f | wc -l)"
       - uses: actions/upload-pages-artifact@v3

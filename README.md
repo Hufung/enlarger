@@ -1,43 +1,57 @@
 # Enlarger
 
-Make a small photo big, and clean up what the stretch would have smeared —
-entirely inside your browser tab.
+Make a small, compressed photo big and clean — inside your browser tab.
+The default look is **AI**: a compact Real-ESRGAN network reconstructs the
+detail a chat app or old JPEG smeared away. Nothing is uploaded.
 
 Open **https://hufung.github.io/enlarger/**.
 
 ## What it does
 
 Drop in a JPEG, PNG, WebP or AVIF. Enlarger rebuilds the pixels at 2×, 3× or 4×
-with a real resampling kernel, returns contrast to edges with an edge-aware
-unsharp pass, and then **measures** the result so you can see whether it actually
-got crisper.
+and then **measures** the result, so you can see whether it actually got crisper.
 
 | | |
 |---|---|
-| **2× / 3× / 4×** | Chosen per image; the readout shows the exact output size and whether the memory cap pulled it back. |
-| **Faithful** | Catmull–Rom + a light pass. Keeps the look of a photo; adds ~0.5 dB over a plain stretch. |
-| **Crisp** | Catmull–Rom + a firm pass. The default for photos, text and screenshots; ~1.1 dB better than a stretch. |
-| **Clear** | Catmull–Rom + a hard pass. Screenshots, scans and text. Sharpest of the three; it spends a little fidelity to get there. |
+| **AI (default)** | Real-ESRGAN `general-x4v3`, run locally with WebGPU (WASM fallback). Rebuilds lines and texture a naive stretch cannot. First run downloads a 4.9 MB model, then it is cached and works offline. |
+| **Faithful** | Catmull–Rom + a light pass. Fastest, keeps the look of a photo; adds ~0.5 dB over a plain stretch. |
+| **Crisp** | Catmull–Rom + a firm pass. Fast fallback for photos, text and screenshots; ~1.1 dB better than a stretch. |
+| **Clear** | Catmull–Rom + a hard pass. Screenshots, scans and text. Sharpest of the classic three; it spends a little fidelity to get there. |
 | **A/B split** | Drag anywhere on the image. Left is the *naive stretch*, right is the real result — the only comparison that means anything. |
 | **Loupe** | Hover on desktop for a pixel-accurate look, no interpolation. |
-| **PNG · JPEG · WebP · AVIF** | Export keeps your input's family when the browser can encode it. Transparent images always stay PNG. |
-| **Offline** | Install it, then use it with the network off. Nothing is uploaded, ever. |
+| **PNG · JPEG · WebP · AVIF** | Export keeps your input's family when the browser can encode it. Transparent images stay PNG and use the classic pipeline (the AI model is RGB-only). |
+| **Offline** | Install it, then use it with the network off. The shell and the model are both cached; no upload, ever. |
+
+## Why AI is the default
+
+Measured on a synthesised scene degraded like a chat-app upload (downscale,
+then two low-quality JPEG passes) against an analytic ground truth:
+
+- Classically sharpened output reaches ~3.5 mean laplacian (edge energy).
+- Real-ESRGAN reaches ~6.8 — **about 1.9× sharper**, and OCR recovers more of the
+  small text. The cost is ~1.7 dB of PSNR: a GAN synthesises plausible texture
+  instead of reproducing the original pixel-for-pixel. That is the trade the
+  readout shows rather than hides.
+
+Classical upscaling cannot invent detail the camera never captured — it can only
+avoid making things worse. AI mode actually reconstructs it. Neither will turn
+a blurred face into a different, sharper face; when the source has nothing left,
+the readout reports the measurement instead of a promise.
 
 ## How the pixels are made
 
 1. **Decode cap** — sources above 16 MP are area-averaged down first, so a
    48 MP phone photo does not exhaust a mid-range phone.
-2. **Separable resampling** — horizontal then vertical pass, weights
-   pre-computed per output column/row, `Int16` intermediate at 1/16 level
-   precision (a `Float32` buffer at 24 MP would be 96 MB).
-3. **Premultiplied alpha** — transparent PNGs are resampled in premultiplied
-   space and un-premultiplied afterwards, so a logo keeps both its transparent
-   background and its clean edge.
-4. **Adaptive unsharp** — luminance-only blur subtracted from luminance, with
-   the gain tapered by edge strength (`amount · guard² / (guard² + d²)`), the
-   delta clamped, and fully transparent pixels skipped. Flat regions stay
-   byte-identical and hard edges do not bloom into white outlines.
-5. **Measurement** — the output is compared against a bilinear stretch of the
+2. **AI path** — a Web Worker sends RGB tiles (with overlap context) to
+   ONNX Runtime Web. The model emits 4× pixels; 4× uses them directly, 2×/3×
+   downscales them with a high-quality filter. Tiles are stitched with their
+   overlap cropped, so there are no seams. Backend: WebGPU when present, WASM
+   otherwise; the 4.9 MB model is cached in the Cache API after first download.
+3. **Classic path** — separable resampling (Catmull–Rom; Lanczos weights are
+   available in `core.js`), `Int16` intermediates at 1/16 level precision,
+   premultiplied alpha, and an edge-aware luminance-only unsharp pass with a
+   clamped, tapered gain.
+4. **Measurement** — the output is compared against a bilinear stretch of the
    same source at the same size, sampled as native-resolution tiles. Sobel
    gradients give an orientation match ("same lines, no drift") and an edge-gain
    ratio ("steeper than a stretch"). Nothing is claimed that the readout cannot
@@ -46,7 +60,8 @@ got crisper.
 ## What the numbers mean
 
 Measured by `tests/quality.mjs` on a synthesised scene with an analytic ground
-truth at every target size (so PSNR is meaningful, not a guess):
+truth at every target size (so PSNR is meaningful, not a guess), for the
+classic profiles:
 
 | | 2× PSNR vs stretch | edge gain vs stretch |
 |---|---|---|
@@ -54,41 +69,34 @@ truth at every target size (so PSNR is meaningful, not a guess):
 | Crisp | **+1.06 dB** | 1.53× |
 | Clear | **+1.05 dB** | 1.64× |
 
-Halo budget: under 0.001 % of pixels on a detail-free subject. All three profiles
-score above a plain stretch, which is the bar that separates "sharper" from
-"contrast trick".
-
-## What it will not do
-
-This is classical image processing, not a generative model. It cannot invent
-detail that the camera never captured. On a genuinely blurred face, Clear mode
-will only exaggerate what is there — which is why the readout reports the
-measurement rather than a before/after promise.
-
 ## Develop
 
 ```bash
-python3 -m http.server 8080     # ES modules need a server, not file://
+python3 -m http.server 8080     # ES modules + workers need a server, not file://
 node tests/core.test.mjs        # 857 assertions, zero dependencies
-node tests/quality.mjs          # ground-truth quality gate, zero dependencies
+node tests/quality.mjs          # classic-quality gate (ground truth, zero deps)
 node tests/perf.mjs             # where the time goes on a 24 MP pass
 python3 tests/layout.py         # DOM geometry at 1280/768/390 (needs Chrome)
-node tests/e2e.mjs  <url> <cdp> # real-browser pipeline + SW + alpha
+node tests/e2e.mjs  <url> <cdp> # classic pipeline + SW + alpha
 node tests/offline.mjs <url> <cdp>  # proves it works with the network off
+node tests/ai.mjs <url> <cdp>   # AI worker, model cache, fallback
 ```
 
-`js/core.js` is pure pixel maths with no DOM access, which is why the whole
-pipeline is testable under node in milliseconds.
+`js/core.js` is pure pixel maths with no DOM access, which is why the classic
+pipeline is testable under node in milliseconds. `js/ai-worker.js` owns the
+model and the tiled inference. `tests/ai.mjs` drives a real Chrome over CDP —
+start one with `--remote-debugging-port=9222` and pass the port.
 
-`tests/e2e.mjs` and `tests/offline.mjs` drive a real Chrome over CDP — start one
-with `--remote-debugging-port=9222` and pass the port.
+First AI run on a CPU-only machine takes ~8–12 s (4.9 MB download + WASM graph
+compile); subsequent runs and WebGPU-capable machines are much faster.
 
 ## Privacy
 
-No network requests at runtime: the fonts are self-hosted subsets and the
-service worker never proxies a third party. No uploads, no analytics, no
+No third-party requests at runtime: fonts, model and runtime are self-hosted,
+and neither service worker proxies a third party. No uploads, no analytics, no
 accounts. Your images never leave the tab.
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The bundled Real-ESRGAN model weights are from the
+upstream Real-ESRGAN project (BSD-3-Clause); ONNX Runtime Web is MIT.

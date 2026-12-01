@@ -70,8 +70,10 @@ ws.addEventListener('message', (ev) => {
 await cdp.send('Page.navigate', { url: BASE + '/index.html' });
 await sleep(1600);
 
-/* ── 1. shell renders ── */
+/* shell renders — click Crisp before any image so the classic path is what the
+ * pipeline smoke tests (the AI path has its own dedicated suite). */
 const shell = await cdp.eval(`(() => {
+  document.querySelector('button.mode[data-mode="crisp"]').click();
   const q = (s) => document.querySelector(s);
   const cs = getComputedStyle(document.body);
   return {
@@ -86,6 +88,7 @@ const shell = await cdp.eval(`(() => {
     docW: document.documentElement.scrollWidth,
     winW: window.innerWidth,
     hasApp: !!window.__app,
+    mode: window.__app.state.mode,
   };
 })()`);
 console.log('\nshell:', JSON.stringify(shell));
@@ -95,6 +98,7 @@ ok(shell.canvasHidden === true && shell.downloadDisabled === true, 'no result be
 ok(shell.hasApp === true, 'debug handle present');
 ok(shell.docW <= shell.winW + 1, `no horizontal overflow (${shell.docW} vs ${shell.winW})`);
 ok(shell.cssLoaded >= 1, 'stylesheet parsed');
+ok(shell.mode === 'crisp', 'classic mode selected for the pipeline suite');
 
 /* ── 2. real pipeline: 300x213 jpeg -> 2x ── */
 /* A deterministic in-browser fixture, so the suite needs no image files:
@@ -347,8 +351,10 @@ const sw = await cdp.eval(`(async () => {
   const reg = await navigator.serviceWorker.getRegistration();
   const keys = await caches.keys();
   let cached = [];
-  if (keys.length) {
-    const c = await caches.open(keys[keys.length - 1]);
+  // The AI model cache is a separate store; inspect the shell cache explicitly.
+  const shellKey = keys.find(k => k.startsWith('enlarger-v'));
+  if (shellKey) {
+    const c = await caches.open(shellKey);
     cached = (await c.keys()).map(r => new URL(r.url).pathname + new URL(r.url).search);
   }
   return { hasReg: !!reg, active: !!(reg && reg.active), keys, cached, err: window.__swError || null };

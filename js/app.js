@@ -6,6 +6,13 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
+// The AI profile is driven by js/ai-worker.js, not by the classic pixel maths.
+const AI_MODE = {
+  label: 'AI',
+  hint: 'Real-ESRGAN rebuilds detail a chat app smeared away. First run downloads a 4.9 MB model — then it works offline.',
+};
+const MODE_HINT = { ai: AI_MODE.hint, ...Object.fromEntries(Object.entries(MODES).map(([k, m]) => [k, m.hint])) };
+
 const el = {
   stage: $('stage'), drop: $('drop'),
   srcCanvas: $('srcCanvas'), resultCanvas: $('resultCanvas'),
@@ -39,12 +46,13 @@ const state = {
   srcH: 0,
   planes: null, // {r,g,b} Uint8Array of the WORKING source (may be capped)
   scale: 2,
-  mode: 'crisp',
+  mode: 'ai',
   split: true,
   busy: false,
   result: null, // { canvas, w, h, stats, blob, format }
   lastLuma: null,
   revoke: null,
+  aiJob: 0, // increments per AI request; stale worker results are ignored
 };
 
 const supa = (n) => n.toLocaleString('en-US');
@@ -225,6 +233,111 @@ function readSourcePlanes() {
   return premultiply(opaque ? [r, g, b] : [r, g, b, a], n);
 }
 
+/* ── AI pipeline (Real-ESRGAN, in a worker) ────────────────────── */
+
+let aiWorker = null;
+let aiPending = null; // { id, resolve, reject }
+
+function getAIWorker() {
+  if (aiWorker) return aiWorker;
+  aiWorker = new Worker(new URL('./ai-worker.js', import.meta.url), { type: 'module' });
+  aiWorker.onmessage = (e) => {
+    const m = e.data;
+    if (!aiPending || m.id !== aiPending.id) return;
+    if (m.type === 'progress') {
+      if (m.phase === 'model') {
+        setStatus(`Downloading AI model… (${(m.loaded / 1e6).toFixed(1)}/${(m.total / 1e6).toFixed(1)} MB${m.cached ? ', cached' : ''})`, 0.2 + 0.3 * (m.loaded / Math.max(1, m.total)));
+      } else if (m.phase === 'compile') {
+        setStatus('Preparing AI model…', 0.55);
+      } else if (m.phase === 'tile') {
+        setStatus(`AI rebuilding detail… tile ${m.done}/${m.total} (${m.backend})`, 0.6 + 0.3 * (m.done / Math.max(1, m.total)));
+      }
+      return;
+    }
+    if (m.type === 'ready') {
+      state.aiBackend = m.backend;
+      return;
+    }
+    if (m.type === 'result') {
+      const p = aiPending; aiPending = null;
+      p.resolve(m);
+    } else if (m.type === 'error') {
+      const p = aiPending; aiPending = null;
+      p.reject(new Error(m.message || 'AI upscale failed'));
+    }
+  };
+  aiWorker.onerror = (e) => {
+    if (aiPending) { const p = aiPending; aiPending = null; p.reject(new Error(e.message || 'AI worker crashed')); }
+  };
+  return aiWorker;
+}
+
+/** Run Real-ESRGAN on the working source, then resample its 4× output down to
+ *  the requested size. Large sources are capped so the 4× tensor stays within
+ *  the output budget; the readout always shows the size actually delivered. */
+async function runAI(plan, t0) {
+  const inW = state.workW, inH = state.workH;
+  // Real-ESRGAN outputs 4×; keep that tensor inside the 24 MP cap.
+  const cap = capInput(inW, inH, Math.floor(LIMITS.outputPixels / 16));
+  let sw = cap.w, sh = cap.h;
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = sw; srcCanvas.height = sh;
+  const sx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  sx.imageSmoothingEnabled = true;
+  sx.imageSmoothingQuality = 'high';
+  sx.drawImage(state.img, 0, 0, sw, sh);
+  const rgba = sx.getImageData(0, 0, sw, sh).data;
+
+  state.aiJob++;
+  const id = state.aiJob;
+  const promise = new Promise((resolve, reject) => { aiPending = { id, resolve, reject }; });
+  getAIWorker().postMessage({
+    type: 'upscale', id,
+    pixels: rgba.buffer.slice(0), width: sw, height: sh,
+    tile: 192, overlap: 16,
+  }, [rgba.buffer]);
+  const result = await promise;
+
+  // AI output is 4× the (capped) source. Destination is the requested plan,
+  // never larger than what the model produced.
+  const aiW = sw * 4, aiH = sh * 4;
+  const outW = Math.min(plan.w, aiW), outH = Math.min(plan.h, aiH);
+  const tmp = document.createElement('canvas');
+  tmp.width = aiW; tmp.height = aiH;
+  tmp.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(result.pixels), aiW, aiH), 0, 0);
+
+  const out = document.createElement('canvas');
+  out.width = outW; out.height = outH;
+  const oc = out.getContext('2d', { willReadFrequently: true });
+  if (outW === aiW && outH === aiH) {
+    // Exact 4×: use the AI pixels untouched — this is the sharpest case.
+    oc.putImageData(new ImageData(new Uint8ClampedArray(result.pixels), aiW, aiH), 0, 0);
+  } else {
+    // 2×/3×: downscale the AI's 4× result with the browser's high-quality
+    // filter. A plain drawImage keeps the AI's reconstructed edges better than
+    // re-running the classic pipeline from the tiny source.
+    oc.imageSmoothingEnabled = true;
+    oc.imageSmoothingQuality = 'high';
+    oc.drawImage(tmp, 0, 0, outW, outH);
+  }
+
+  // Read back the delivered pixels for the honest edge/structure measurement.
+  const data = oc.getImageData(0, 0, outW, outH).data;
+  const n = outW * outH;
+  const planes = [new Uint8Array(n), new Uint8Array(n), new Uint8Array(n)];
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    planes[0][i] = data[j]; planes[1][i] = data[j + 1]; planes[2][i] = data[j + 2];
+  }
+  const stats = measureAgainstStretch(state.planes, inW, inH, planes, outW, outH, MEASURE_BUDGET);
+  state.result = {
+    canvas: out, w: outW, h: outH, stats,
+    plan: { ...plan, w: outW, h: outH, scale: outW / state.srcW },
+    ms: Math.round(performance.now() - t0),
+    blob: null, format: null, backend: result.backend,
+  };
+  return cap.downscaled;
+}
+
 async function process() {
   if (!state.img) return;
   // A click that lands mid-run must not be swallowed: queue the latest request
@@ -235,7 +348,8 @@ async function process() {
   state.queued = false;
   state.gen = (state.gen || 0) + 1;
   el.download.disabled = true;
-  const mode = MODES[state.mode];
+  const isAI = state.mode === 'ai' && !state.hasAlpha;
+  const mode = isAI ? null : MODES[state.mode];
   try {
     setStatus('Preparing pixels…', 0.08);
     await nextFrame();
@@ -247,48 +361,54 @@ async function process() {
     if (state.capped.downscaled) {
       setStatus('Averaging down a very large source first…', 0.2);
     }
-    setStatus(`Resampling ${supa(inW)}×${supa(inH)} → ${supa(plan.w)}×${supa(plan.h)}…`, 0.35);
-    await nextFrame();
 
-    // Colour planes travel premultiplied; alpha is resampled separately so a
-    // transparent logo keeps its transparent background and clean edges.
-    let planes = resampleRGB(state.planes, inW, inH, plan.w, plan.h, mode.filter);
-    setStatus('Returning contrast to edges…', 0.68);
-    await nextFrame();
-    planes = sharpenPlanes(planes, plan.w, plan.h, mode.sharpen);
-    if (state.hasAlpha) unpremultiply(planes, plan.w * plan.h);
+    if (isAI) {
+      // The AI worker owns its own pipeline; it sets state.result itself.
+      await runAI(plan, t0);
+    } else {
+      setStatus(`Resampling ${supa(inW)}×${supa(inH)} → ${supa(plan.w)}×${supa(plan.h)}…`, 0.35);
+      await nextFrame();
 
-    setStatus('Measuring what changed…', 0.86);
-    await nextFrame();
+      // Colour planes travel premultiplied; alpha is resampled separately so a
+      // transparent logo keeps its transparent background and clean edges.
+      let planes = resampleRGB(state.planes, inW, inH, plan.w, plan.h, mode.filter);
+      setStatus('Returning contrast to edges…', 0.68);
+      await nextFrame();
+      planes = sharpenPlanes(planes, plan.w, plan.h, mode.sharpen);
+      if (state.hasAlpha) unpremultiply(planes, plan.w * plan.h);
 
-    const [r, g, b, a] = planes;
-    const out = document.createElement('canvas');
-    out.width = plan.w;
-    out.height = plan.h;
-    const ox = out.getContext('2d');
-    const imgData = ox.createImageData(plan.w, plan.h);
-    const d = imgData.data;
-    const np = plan.w * plan.h;
-    for (let i = 0, j = 0; i < np; i++, j += 4) {
-      d[j] = r[i]; d[j + 1] = g[i]; d[j + 2] = b[i];
-      d[j + 3] = a ? a[i] : 255;
+      setStatus('Measuring what changed…', 0.86);
+      await nextFrame();
+
+      const [r, g, b, a] = planes;
+      const out = document.createElement('canvas');
+      out.width = plan.w;
+      out.height = plan.h;
+      const ox = out.getContext('2d');
+      const imgData = ox.createImageData(plan.w, plan.h);
+      const d = imgData.data;
+      const np = plan.w * plan.h;
+      for (let i = 0, j = 0; i < np; i++, j += 4) {
+        d[j] = r[i]; d[j + 1] = g[i]; d[j + 2] = b[i];
+        d[j + 3] = a ? a[i] : 255;
+      }
+      ox.putImageData(imgData, 0, 0);
+
+      // Measure against the honest baseline: the same image stretched naively.
+      // "Cleaner" only means something relative to that smear. Sampled at NATIVE
+      // resolution (tiles), never downscaled — a shrunk comparison reported 1.04x
+      // for a genuinely 1.63x result.
+      const raw = state.planes.length === 4
+        ? premultiply(state.planes.map((p) => p.slice()), inW * inH)
+        : state.planes;
+      const stats = measureAgainstStretch(raw, inW, inH, planes, plan.w, plan.h, MEASURE_BUDGET);
+
+      state.result = {
+        canvas: out, w: plan.w, h: plan.h, stats, plan,
+        ms: Math.round(performance.now() - t0),
+        blob: null, format: null,
+      };
     }
-    ox.putImageData(imgData, 0, 0);
-
-    // Measure against the honest baseline: the same image stretched naively.
-    // "Cleaner" only means something relative to that smear. Sampled at NATIVE
-    // resolution (tiles), never downscaled — a shrunk comparison reported 1.04x
-    // for a genuinely 1.63x result.
-    const raw = state.planes.length === 4
-      ? premultiply(state.planes.map((p) => p.slice()), inW * inH)
-      : state.planes;
-    const stats = measureAgainstStretch(raw, inW, inH, planes, plan.w, plan.h, MEASURE_BUDGET);
-
-    state.result = {
-      canvas: out, w: plan.w, h: plan.h, stats, plan,
-      ms: Math.round(performance.now() - t0),
-      blob: null, format: null,
-    };
 
     el.stage.classList.add('has-result');
     renderResultPreview();
@@ -298,6 +418,18 @@ async function process() {
     setStatus(null);
   } catch (err) {
     console.error(err);
+    if (isAI && state.fallbackTried !== state.gen) {
+      // The model might fail to load on a locked-down browser. Never leave the
+      // user with nothing: switch to Crisp once and re-run silently.
+      state.fallbackTried = state.gen;
+      state.mode = 'crisp';
+      document.querySelectorAll('button.mode').forEach((x) => {
+        x.setAttribute('aria-pressed', String(x.dataset.mode === 'crisp'));
+      });
+      el.modeHint.textContent = MODE_HINT.crisp + ' (AI unavailable here)';
+      setTimeout(() => { process(); }, 0);
+      return;
+    }
     fail(err && err.message ? err.message : 'Something went wrong while enlarging.');
   } finally {
     state.busy = false;
@@ -542,8 +674,7 @@ document.querySelectorAll('button.mode').forEach((b) => {
     document.querySelectorAll('button.mode').forEach((x) => x.setAttribute('aria-pressed', 'false'));
     b.setAttribute('aria-pressed', 'true');
     state.mode = b.dataset.mode;
-    const m = MODES[state.mode];
-    el.modeHint.textContent = `${m.label}: ${m.hint}`;
+    el.modeHint.textContent = MODE_HINT[state.mode] || '';
     if (state.img) await process();
   });
 });
@@ -590,7 +721,7 @@ window.__app = {
       srcW: state.srcW, srcH: state.srcH, workW: state.workW, workH: state.workH,
       scale: state.scale, mode: state.mode, busy: state.busy, queued: state.queued,
       gen: state.gen || 0, img: !!state.img, capped: state.capped, planes: null,
-      hasAlpha: !!state.hasAlpha,
+      hasAlpha: !!state.hasAlpha, aiBackend: state.aiBackend || null,
       leftPane: 'naive-stretch',
       measureTiles: r ? r.stats.tiles : 0, measureSampled: r ? r.stats.sampled : 0,
       result: r ? {
