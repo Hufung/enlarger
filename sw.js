@@ -6,12 +6,12 @@
  *  - only GET, same-origin, http(s) is cached. Blob URLs holding the user's
  *    image are never touched, and nothing is uploaded anywhere.
  */
-const VER = 'enlarger-v3';
+const VER = 'enlarger-v4';
 const SHELL = [
   './',
   'index.html',
   'style.css?v=6',
-  'js/app.js?v=4',
+  'js/app.js?v=5',
   'js/core.js',
   'assets/font/fonts.css',
   'assets/font/instrument-serif-400.woff2',

@@ -56,23 +56,27 @@ export const LIMITS = {
  * unsharp strength, "guard" is the edge level (0-255) at which the
  * gain tapers off so strong edges do not bloom into halos. */
 export const MODES = {
+  // Ordered BY CONSTRUCTION: measured edge gain against a naive stretch must rise
+  // faithful < crisp < clear at every scale. A Lanczos kernel is itself sharper
+  // than a bilinear baseline (edge ~1.19 at 4x before any sharpening), so
+  // "Faithful" uses cubic + a light pass to stay genuinely gentle.
   faithful: {
     label: 'Faithful',
     hint: 'Keeps the look of your photo. Soft edges stay soft.',
-    filter: 'lanczos3',
-    sharpen: { amount: 0.55, radius: 1.0, threshold: 3, guard: 22, limit: 20 },
+    filter: 'cubic',
+    sharpen: { amount: 0.45, radius: 1.0, threshold: 3, guard: 22, limit: 18 },
   },
   crisp: {
     label: 'Crisp',
     hint: 'The default. Text, foliage and fabric come back.',
     filter: 'cubic',
-    sharpen: { amount: 1.5, radius: 1.5, threshold: 2, guard: 30, limit: 56 },
+    sharpen: { amount: 1.6, radius: 2.0, threshold: 2, guard: 30, limit: 56 },
   },
   clear: {
     label: 'Clear',
     hint: 'Aggressive. Great for screenshots and scans, risky on skin.',
     filter: 'cubic',
-    sharpen: { amount: 2.4, radius: 2.0, threshold: 1, guard: 40, limit: 82 },
+    sharpen: { amount: 2.0, radius: 1.8, threshold: 1, guard: 32, limit: 72 },
   },
 };
 

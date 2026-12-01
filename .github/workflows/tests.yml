@@ -25,8 +25,8 @@ jobs:
           node --check sw.js
       - name: Unit tests
         run: node tests/core.test.mjs
-      - name: Quality gate (PSNR vs ground truth, edge-gain ordering, halos)
-        run: node tests/lock.mjs
+      - name: Quality gate (analytic ground truth, edge-gain ordering, halos)
+        run: node tests/quality.mjs
 
   browser:
     name: real-browser end-to-end
