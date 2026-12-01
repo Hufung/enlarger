@@ -97,12 +97,32 @@ ok(shell.docW <= shell.winW + 1, `no horizontal overflow (${shell.docW} vs ${she
 ok(shell.cssLoaded >= 1, 'stylesheet parsed');
 
 /* ── 2. real pipeline: 300x213 jpeg -> 2x ── */
+/* A deterministic in-browser fixture, so the suite needs no image files:
+ * hard edges, 1-px lines, texture and a smooth patch — the shapes that expose
+ * resampler and sharpening defects. */
+const MAKE_FIXTURE = `(async () => {
+  const c = document.createElement('canvas');
+  c.width = 300; c.height = 213;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, 213);
+  grad.addColorStop(0, '#6f9fd8'); grad.addColorStop(1, '#c8dcc0');
+  g.fillStyle = grad; g.fillRect(0, 0, 300, 213);
+  g.fillStyle = '#8a6f5e';
+  for (let i = 0; i < 6; i++) g.fillRect(20 + i * 46, 90 + (i % 3) * 12, 30, 100);
+  g.fillStyle = '#2a3d5c';
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) g.fillRect(26 + i * 46, 98 + (i % 3) * 12 + j * 16, 9, 7);
+  g.strokeStyle = '#20242c'; g.lineWidth = 1;
+  for (let i = 0; i < 60; i++) { g.beginPath(); g.moveTo(10 + i * 4.8, 200); g.lineTo(12 + i * 4.8, 186); g.stroke(); }
+  g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(180, 20, 90, 40);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+  return new File([blob], 'scaled-target.jpg', { type: 'image/jpeg' });
+})()`;
+
 const runOnce = async (scale, mode) => {
   await cdp.eval(`(async () => {
     window.__gen0 = window.__app.state.gen || 0;
     if (!window.__app.state.img) {
-      const b = await (await fetch('/tests/fixture_small.jpg')).blob();
-      await window.__app.acceptFile(new File([b], 'fixture_small.jpg', { type: 'image/jpeg' }));
+      await window.__app.acceptFile(await ${MAKE_FIXTURE});
     } else {
       if (${scale} !== window.__app.state.scale) document.querySelector('button.scale[data-scale="${scale}"]').click();
       if ('${mode}' !== window.__app.state.mode) document.querySelector('button.mode[data-mode="${mode}"]').click();
@@ -135,7 +155,7 @@ const runOnce = async (scale, mode) => {
 
 const r2 = await runOnce(2, 'crisp');
 console.log('\n2x crisp:', JSON.stringify(r2));
-ok(r2.src[0] === 300 && r2.src[1] === 213, 'source decoded at 300x213');
+ok(r2.src[0] === 300 && r2.src[1] === 213, 'synthesised 300x213 source decoded');
 ok(r2.out[0] === 600 && r2.out[1] === 426, `2x output is 600x426 (got ${r2.out})`);
 ok(r2.stats.edgeRatio > 1.05, `edges measurably steeper than a plain stretch (${r2.stats.edgeRatio.toFixed(3)})`);
 ok(r2.stats.match > 0.95, `structure preserved (${r2.stats.match.toFixed(3)})`);

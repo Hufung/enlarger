@@ -44,8 +44,16 @@ await send('Page.navigate', { url: BASE + '/index.html' });
 await sleep(2500);
 await evalJs(`(async () => {
   for (let i = 0; i < 60; i++) { if (navigator.serviceWorker.controller) break; await new Promise(r => setTimeout(r, 200)); }
-  const b = await (await fetch('/tests/fixture_small.jpg')).blob();
-  await window.__app.acceptFile(new File([b], 'fixture_small.jpg', { type: 'image/jpeg' }));
+  // synthesised in-page: the offline suite must not need any asset that the
+  // deploy does not serve
+  const c = document.createElement('canvas');
+  c.width = 200; c.height = 150;
+  const g = c.getContext('2d');
+  g.fillStyle = '#2f6d9a'; g.fillRect(0, 0, 200, 150);
+  g.fillStyle = '#f0c060';
+  for (let i = 0; i < 8; i++) g.fillRect(10 + i * 22, 40, 12, 70);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  await window.__app.acceptFile(new File([blob], 'offline-src.jpg', { type: 'image/jpeg' }));
   for (let i = 0; i < 300; i++) { const s = window.__app.state; if (!s.busy && s.result) break; await new Promise(r => setTimeout(r, 100)); }
 })()`);
 const online = await evalJs(`(async () => ({ controlled: !!navigator.serviceWorker.controller, caches: (await caches.keys()).length }))()`);
